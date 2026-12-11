@@ -25,6 +25,19 @@ def load(ticker):
 def load_prices(sym):
     return yf.Ticker(sym).history(period="5y")
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def search_symbols(query):
+    try:
+        quotes = yf.Search(query, max_results=10).quotes
+    except Exception:
+        return []
+    out = []
+    for q in quotes:
+        if q.get("quoteType") in ("EQUITY", "ETF"):
+            label = f"{q.get('symbol')} — {q.get('longname') or q.get('shortname')} ({q.get('exchDisp', q.get('exchange', ''))})"
+            out.append((label, q["symbol"]))
+    return out
+
 def base_fcf(info, cf):
     try:
         if cf is not None and not cf.empty and "Free Cash Flow" in cf.index:

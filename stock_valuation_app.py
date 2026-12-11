@@ -84,7 +84,15 @@ def clean(v):
 # ---------- Sidebar ----------
 with st.sidebar:
     st.header("Inputs")
-    ticker = st.text_input("Ticker", "AAPL").upper().strip()
+    query = st.text_input("Ticker or company name", "AAPL").strip()
+    ticker = query.upper()
+    matches = search_symbols(query) if query else []
+    if matches:
+        labels = [m[0] for m in matches]
+        choice = st.selectbox("Select match", labels)
+        ticker = dict(matches)[choice]
+    elif query:
+        st.caption("No match found. Using the text as a ticker.")
     peers_raw = st.text_input("Peers (comma-separated)", "MSFT, GOOGL, META")
     st.subheader("DCF assumptions")
     growth = st.slider("FCF growth, years 1-5", -0.05, 0.40, 0.08, 0.01)

@@ -81,6 +81,59 @@ MULTIPLES = {
 def clean(v):
     return float(v) if isinstance(v, (int, float)) and v is not None and v > 0 and np.isfinite(v) else None
 
+def pro_chart(hist, title=""):
+    d = hist.copy()
+    d["SMA50"] = d["Close"].rolling(50).mean()
+    d["SMA200"] = d["Close"].rolling(200).mean()
+    delta = d["Close"].diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    d["RSI"] = 100 - 100 / (1 + gain / loss)
+    ema12 = d["Close"].ewm(span=12, adjust=False).mean()
+    ema26 = d["Close"].ewm(span=26, adjust=False).mean()
+    d["MACD"] = ema12 - ema26
+    d["SIG"] = d["MACD"].ewm(span=9, adjust=False).mean()
+    d["HIST"] = d["MACD"] - d["SIG"]
+
+    up, down = "#26a69a", "#ef5350"
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.025,
+                        row_heights=[0.52, 0.14, 0.17, 0.17])
+    fig.add_trace(go.Candlestick(x=d.index, open=d["Open"], high=d["High"], low=d["Low"], close=d["Close"],
+                                 increasing_line_color=up, decreasing_line_color=down, name="Price"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["SMA50"], name="SMA 50", line=dict(color="#ffb74d", width=1.4)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["SMA200"], name="SMA 200", line=dict(color="#4fc3f7", width=1.4)), row=1, col=1)
+    vcol = [up if c >= o else down for c, o in zip(d["Close"], d["Open"])]
+    fig.add_trace(go.Bar(x=d.index, y=d["Volume"], marker_color=vcol, name="Volume", showlegend=False), row=2, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["RSI"], name="RSI 14", line=dict(color="#ba68c8", width=1.4)), row=3, col=1)
+    fig.add_hline(y=70, line_dash="dot", line_color="gray", row=3, col=1)
+    fig.add_hline(y=30, line_dash="dot", line_color="gray", row=3, col=1)
+    hcol = [up if v >= 0 else down for v in d["HIST"].fillna(0)]
+    fig.add_trace(go.Bar(x=d.index, y=d["HIST"], marker_color=hcol, name="MACD hist", showlegend=False), row=4, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["MACD"], name="MACD", line=dict(color="#4fc3f7", width=1.2)), row=4, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["SIG"], name="Signal", line=dict(color="#ffb74d", width=1.2)), row=4, col=1)
+
+    end = d.index[-1]
+    start = end - pd.Timedelta(days=365)
+    ymin = d.loc[d.index >= start, "Low"].min()
+    ymax = d.loc[d.index >= start, "High"].max()
+    pad = (ymax - ymin) * 0.06
+    fig.update_xaxes(range=[start, end], rangeslider_visible=False,
+                     rangebreaks=[dict(bounds=["sat", "mon"])], showgrid=False)
+    fig.update_yaxes(range=[ymin - pad, ymax + pad], row=1, col=1)
+    fig.update_yaxes(range=[0, 100], row=3, col=1)
+    fig.update_yaxes(gridcolor="rgba(255,255,255,0.08)", zeroline=False)
+    fig.update_xaxes(rangeselector=dict(
+        buttons=[dict(count=1, label="1M", step="month", stepmode="backward"),
+                 dict(count=3, label="3M", step="month", stepmode="backward"),
+                 dict(count=6, label="6M", step="month", stepmode="backward"),
+                 dict(count=1, label="1Y", step="year", stepmode="backward"),
+                 dict(step="all", label="All")]), row=1, col=1)
+    fig.update_layout(template="plotly_dark", height=820, hovermode="x unified",
+                      margin=dict(l=10, r=10, t=40, b=10),
+                      legend=dict(orientation="h", y=1.04, x=0),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
+
 # ---------- Sidebar ----------
 with st.sidebar:
     st.header("Inputs")
@@ -119,6 +172,7 @@ try:
     net_debt = debt - cash
 
     st.header(f"{name} ({ticker})")
+    st.plotly_chart(pro_chart(hist), width="stretch")
     c = st.columns(5)
     c[0].metric("Price", f"{cur} {price:,.2f}")
     c[1].metric("Sector", info.get("sector", "N/A"))
@@ -280,7 +334,7 @@ try:
     fig.update_yaxes(title_text="Volume", row=2, col=1)
     fig.update_yaxes(title_text="RSI", range=[0, 100], row=3, col=1)
     fig.update_yaxes(title_text="MACD", row=4, col=1)
-    st.plotly_chart(fig, width="stretch")
+    
 
     last = d.iloc[-1]
     t1, t2, t3, t4 = st.columns(4)

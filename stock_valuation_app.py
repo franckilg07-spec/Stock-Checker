@@ -1,0 +1,314 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+st.set_page_config(page_title="Stock Valuation Checker", page_icon="📈", layout="wide")
+st.title("📈 Stock Valuation Checker v3")
+st.caption("Relative valuation + net-debt-adjusted DCF + scenarios + reverse DCF + technical charts. Educational, not advice.")
+
+# ---------- Data ----------
+@st.cache_data(ttl=3600, show_spinner=False)
+def load(ticker):
+    t = yf.Ticker(ticker)
+    info = t.info or {}
+    hist = t.history(period="5y")
+    try:
+        cf = t.cashflow
+    except Exception:
+        cf = pd.DataFrame()
+    return info, hist, cf
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_prices(sym):
+    return yf.Ticker(sym).history(period="5y")
+
+def base_fcf(info, cf):
+    try:
+        if cf is not None and not cf.empty and "Free Cash Flow" in cf.index:
+            s = cf.loc["Free Cash Flow"].dropna().iloc[:4]
+            if len(s):
+                return float(s.mean()), f"avg of last {len(s)} annual FCFs"
+    except Exception:
+        pass
+    v = info.get("freeCashflow")
+    return (float(v), "TTM FCF (yfinance)") if v else (None, None)
+
+def dcf_value(fcf, g, wacc, tg, net_debt, shares, years=5):
+    if wacc <= tg or shares <= 0:
+        return np.nan
+    pv, cur = 0.0, fcf
+    for y in range(1, years + 1):
+        cur *= (1 + g)
+        pv += cur / (1 + wacc) ** y
+    tv = cur * (1 + tg) / (wacc - tg)
+    ev = pv + tv / (1 + wacc) ** years
+    return (ev - net_debt) / shares
+
+def implied_growth(price, fcf, wacc, tg, net_debt, shares, years=5):
+    lo, hi = -0.30, 0.60
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        v = dcf_value(fcf, mid, wacc, tg, net_debt, shares, years)
+        if np.isnan(v):
+            return np.nan
+        lo, hi = (mid, hi) if v < price else (lo, mid)
+    return mid
+
+MULTIPLES = {
+    "Trailing P/E": "trailingPE",
+    "Forward P/E": "forwardPE",
+    "Price/Book": "priceToBook",
+    "EV/EBITDA": "enterpriseToEbitda",
+    "Price/Sales": "priceToSalesTrailing12Months",
+}
+
+def clean(v):
+    return float(v) if isinstance(v, (int, float)) and v is not None and v > 0 and np.isfinite(v) else None
+
+# ---------- Sidebar ----------
+with st.sidebar:
+    st.header("Inputs")
+    ticker = st.text_input("Ticker", "AAPL").upper().strip()
+    peers_raw = st.text_input("Peers (comma-separated)", "MSFT, GOOGL, META")
+    st.subheader("DCF assumptions")
+    growth = st.slider("FCF growth, years 1-5", -0.05, 0.40, 0.08, 0.01)
+    wacc = st.slider("Discount rate (WACC)", 0.05, 0.18, 0.09, 0.005)
+    tg = st.slider("Terminal growth", 0.0, 0.04, 0.025, 0.005)
+    years = st.select_slider("Projection years", [5, 7, 10], 5)
+
+peers = [p.strip().upper() for p in peers_raw.split(",") if p.strip() and p.strip().upper() != ticker]
+
+if not ticker:
+    st.stop()
+
+try:
+    info, hist, cf = load(ticker)
+    if hist.empty:
+        st.error("No price data found.")
+        st.stop()
+
+    name = info.get("longName", ticker)
+    price = info.get("currentPrice") or info.get("regularMarketPrice") or float(hist["Close"].iloc[-1])
+    cur = info.get("currency", "USD")
+    shares = info.get("sharesOutstanding") or 0
+    debt, cash = info.get("totalDebt") or 0, info.get("totalCash") or 0
+    net_debt = debt - cash
+
+    st.header(f"{name} ({ticker})")
+    c = st.columns(5)
+    c[0].metric("Price", f"{cur} {price:,.2f}")
+    c[1].metric("Sector", info.get("sector", "N/A"))
+    mc = info.get("marketCap")
+    c[2].metric("Market cap", f"{mc/1e9:,.1f}B" if mc else "N/A")
+    c[3].metric("Net debt", f"{net_debt/1e9:,.1f}B")
+    c[4].metric("Beta", f"{info.get('beta'):.2f}" if info.get("beta") else "N/A")
+
+    # ---------- Peer comparison ----------
+    peer_data = {}
+    for p in peers:
+        try:
+            pi, _, _ = load(p)
+            peer_data[p] = {k: clean(pi.get(v)) for k, v in MULTIPLES.items()}
+        except Exception:
+            pass
+    own = {k: clean(info.get(v)) for k, v in MULTIPLES.items()}
+    peer_df = pd.DataFrame(peer_data).T if peer_data else pd.DataFrame(columns=list(MULTIPLES.keys()))
+    medians = peer_df.astype(float).median(numeric_only=True) if not peer_df.empty else pd.Series(dtype=float)
+
+    st.subheader("Relative valuation")
+    rows = []
+    for k in MULTIPLES:
+        m = medians.get(k, np.nan)
+        prem = (own[k] / m - 1) * 100 if own[k] and pd.notna(m) else np.nan
+        rows.append({"Metric": k, ticker: own[k], "Peer median": m, "Premium/discount %": prem})
+    rel = pd.DataFrame(rows)
+    st.dataframe(rel.style.format({ticker: "{:.2f}", "Peer median": "{:.2f}", "Premium/discount %": "{:+.0f}%"}, na_rep="N/A"),
+                 width="stretch", hide_index=True)
+    if not peer_df.empty:
+        with st.expander("Peer detail"):
+            st.dataframe(peer_df.astype(float).round(2), width="stretch")
+
+    # ---------- Scoring ----------
+    ABS = {"Trailing P/E": (15, 30), "Forward P/E": (14, 28), "Price/Book": (1.5, 5),
+           "EV/EBITDA": (10, 20), "Price/Sales": (2, 8)}
+    W = {"Trailing P/E": 1, "Forward P/E": 1.5, "Price/Book": 0.5, "EV/EBITDA": 1.5, "Price/Sales": 0.5}
+    scores, reasons = [], []
+    for k, v in own.items():
+        if v is None:
+            continue
+        m = medians.get(k, np.nan)
+        if pd.notna(m):
+            ratio = v / m
+            s = 2 if ratio < 0.7 else 1 if ratio < 0.9 else -2 if ratio > 1.4 else -1 if ratio > 1.15 else 0
+            basis = f"{ratio-1:+.0%} vs peer median"
+        else:
+            lo, hi = ABS[k]
+            s = 2 if v < lo * 0.7 else 1 if v < lo else -2 if v > hi else 0
+            basis = f"absolute thresholds ({lo}/{hi})"
+        scores.append((s * W[k], W[k]))
+        if s:
+            reasons.append(f"{k} {v:.1f}: {'cheap' if s > 0 else 'expensive'} ({basis})")
+
+    # ---------- DCF ----------
+    st.subheader("DCF (net-debt adjusted)")
+    fcf, fcf_src = base_fcf(info, cf)
+    dcf_ok = bool(fcf and fcf > 0 and shares)
+    if dcf_ok:
+        st.caption(f"Base FCF: {fcf/1e9:,.2f}B ({fcf_src}). Net debt {net_debt/1e9:,.1f}B subtracted.")
+        scen = {"Bear": (growth - 0.04, wacc + 0.01, max(tg - 0.005, 0)),
+                "Base": (growth, wacc, tg),
+                "Bull": (growth + 0.04, wacc - 0.01, tg + 0.005)}
+        srows = []
+        for n_, (g, w, t) in scen.items():
+            val = dcf_value(fcf, g, w, t, net_debt, shares, years)
+            srows.append({"Scenario": n_, "Growth": g, "WACC": w, "Terminal g": t,
+                          "Fair value": val, "vs price %": (val / price - 1) * 100})
+        sdf = pd.DataFrame(srows)
+        st.dataframe(sdf.style.format({"Growth": "{:.1%}", "WACC": "{:.1%}", "Terminal g": "{:.1%}",
+                                       "Fair value": "{:,.2f}", "vs price %": "{:+.0f}%"}),
+                     width="stretch", hide_index=True)
+
+        bear, base, bull = sdf["Fair value"]
+        pw = 0.25 * bear + 0.5 * base + 0.25 * bull
+        st.write(f"**Probability-weighted value (25/50/25):** {cur} {pw:,.2f} ({(pw/price-1)*100:+.1f}%)")
+
+        ig = implied_growth(price, fcf, wacc, tg, net_debt, shares, years)
+        if pd.notna(ig):
+            st.write(f"**Reverse DCF:** the current price implies ~{ig:.1%} annual FCF growth for {years} years at {wacc:.1%} WACC.")
+
+        waccs = [wacc - 0.01, wacc - 0.005, wacc, wacc + 0.005, wacc + 0.01]
+        tgs = [max(tg - 0.01, 0), max(tg - 0.005, 0), tg, tg + 0.005, tg + 0.01]
+        grid = pd.DataFrame([[dcf_value(fcf, growth, w, t, net_debt, shares, years) for t in tgs] for w in waccs],
+                            index=[f"{w:.1%}" for w in waccs], columns=[f"{t:.1%}" for t in tgs])
+        st.caption("Sensitivity: fair value per share (rows = WACC, columns = terminal growth)")
+        st.dataframe(grid.style.format("{:,.2f}"), width="stretch")
+
+        up = (pw / price - 1) * 100
+        s = 2 if up > 25 else 1 if up > 10 else -2 if up < -25 else -1 if up < -10 else 0
+        scores.append((s * 3, 3))
+        if s:
+            reasons.append(f"Probability-weighted DCF {up:+.0f}% vs price")
+    else:
+        st.info("DCF skipped: free cash flow is negative or missing. Use revenue-based multiples or a different method for this company.")
+
+    # ---------- Price context & technicals ----------
+    close = hist["Close"]
+    pct = (close < price).mean() * 100
+    dd = (price / close.max() - 1) * 100
+    st.subheader("Price chart & indicators")
+
+    o1, o2, o3 = st.columns([1, 1, 3])
+    rng = o1.selectbox("Range", ["3M", "6M", "1Y", "2Y", "5Y"], index=2)
+    bench = o2.text_input("Benchmark", "SPY").upper().strip()
+    overlays = o3.multiselect("Overlays", ["SMA 50", "SMA 200", "EMA 20", "Bollinger"],
+                              default=["SMA 50", "SMA 200"])
+
+    d = hist.copy()
+    d.index = pd.to_datetime(d.index).tz_localize(None).normalize()
+    d["SMA50"] = d["Close"].rolling(50).mean()
+    d["SMA200"] = d["Close"].rolling(200).mean()
+    d["EMA20"] = d["Close"].ewm(span=20, adjust=False).mean()
+    m20, s20 = d["Close"].rolling(20).mean(), d["Close"].rolling(20).std()
+    d["BBu"], d["BBl"] = m20 + 2 * s20, m20 - 2 * s20
+    delta = d["Close"].diff()
+    up_, dn_ = delta.clip(lower=0), -delta.clip(upper=0)
+    rs = up_.ewm(alpha=1/14, adjust=False).mean() / dn_.ewm(alpha=1/14, adjust=False).mean()
+    d["RSI"] = 100 - 100 / (1 + rs)
+    ema12 = d["Close"].ewm(span=12, adjust=False).mean()
+    ema26 = d["Close"].ewm(span=26, adjust=False).mean()
+    d["MACD"] = ema12 - ema26
+    d["Signal"] = d["MACD"].ewm(span=9, adjust=False).mean()
+    d["Hist"] = d["MACD"] - d["Signal"]
+
+    n = {"3M": 63, "6M": 126, "1Y": 252, "2Y": 504, "5Y": len(d)}[rng]
+    v = d.tail(n)
+
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.02,
+                        row_heights=[0.52, 0.16, 0.16, 0.16])
+    fig.add_trace(go.Candlestick(x=v.index, open=v["Open"], high=v["High"], low=v["Low"],
+                                 close=v["Close"], name="Price"), row=1, col=1)
+    if "SMA 50" in overlays:
+        fig.add_trace(go.Scatter(x=v.index, y=v["SMA50"], name="SMA 50", line=dict(width=1.5)), row=1, col=1)
+    if "SMA 200" in overlays:
+        fig.add_trace(go.Scatter(x=v.index, y=v["SMA200"], name="SMA 200", line=dict(width=2)), row=1, col=1)
+    if "EMA 20" in overlays:
+        fig.add_trace(go.Scatter(x=v.index, y=v["EMA20"], name="EMA 20", line=dict(width=1)), row=1, col=1)
+    if "Bollinger" in overlays:
+        fig.add_trace(go.Scatter(x=v.index, y=v["BBu"], name="BB upper", line=dict(width=1, dash="dot")), row=1, col=1)
+        fig.add_trace(go.Scatter(x=v.index, y=v["BBl"], name="BB lower", line=dict(width=1, dash="dot")), row=1, col=1)
+
+    vcol = np.where(v["Close"] >= v["Open"], "#26a69a", "#ef5350")
+    fig.add_trace(go.Bar(x=v.index, y=v["Volume"], marker_color=vcol, name="Volume"), row=2, col=1)
+    fig.add_trace(go.Scatter(x=v.index, y=v["Volume"].rolling(50).mean(), name="Vol SMA 50",
+                             line=dict(width=1)), row=2, col=1)
+
+    fig.add_trace(go.Scatter(x=v.index, y=v["RSI"], name="RSI 14"), row=3, col=1)
+    fig.add_hline(y=70, line_dash="dot", row=3, col=1)
+    fig.add_hline(y=30, line_dash="dot", row=3, col=1)
+
+    fig.add_trace(go.Bar(x=v.index, y=v["Hist"], name="MACD hist"), row=4, col=1)
+    fig.add_trace(go.Scatter(x=v.index, y=v["MACD"], name="MACD"), row=4, col=1)
+    fig.add_trace(go.Scatter(x=v.index, y=v["Signal"], name="Signal"), row=4, col=1)
+
+    fig.update_layout(height=850, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=10, b=10),
+                      legend=dict(orientation="h", y=1.02))
+    fig.update_yaxes(title_text="Price", row=1, col=1)
+    fig.update_yaxes(title_text="Volume", row=2, col=1)
+    fig.update_yaxes(title_text="RSI", range=[0, 100], row=3, col=1)
+    fig.update_yaxes(title_text="MACD", row=4, col=1)
+    st.plotly_chart(fig, width="stretch")
+
+    last = d.iloc[-1]
+    t1, t2, t3, t4 = st.columns(4)
+    if pd.notna(last["SMA200"]):
+        t1.metric("vs 200-day SMA", f"{(last['Close']/last['SMA200']-1)*100:+.1f}%")
+    if pd.notna(last["SMA50"]) and pd.notna(last["SMA200"]):
+        t2.metric("50/200 trend", "Golden (50 > 200)" if last["SMA50"] > last["SMA200"] else "Death (50 < 200)")
+    t3.metric("RSI 14", f"{last['RSI']:.0f}")
+    t4.metric("5Y percentile / from high", f"{pct:.0f}th / {dd:.0f}%")
+
+    st.subheader(f"Relative performance vs {bench}")
+    try:
+        b = load_prices(bench)["Close"]
+        b.index = pd.to_datetime(b.index).tz_localize(None).normalize()
+        both = pd.concat([d["Close"].rename(ticker), b.rename(bench)], axis=1).dropna().tail(n)
+        reb = both / both.iloc[0] * 100
+        rel_line = reb[ticker] / reb[bench] * 100
+        f2 = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.6, 0.4])
+        f2.add_trace(go.Scatter(x=reb.index, y=reb[ticker], name=ticker), row=1, col=1)
+        f2.add_trace(go.Scatter(x=reb.index, y=reb[bench], name=bench), row=1, col=1)
+        f2.add_trace(go.Scatter(x=rel_line.index, y=rel_line, name=f"{ticker}/{bench} ratio"), row=2, col=1)
+        f2.add_hline(y=100, line_dash="dot", row=2, col=1)
+        f2.update_layout(height=520, margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=1.05))
+        f2.update_yaxes(title_text="Rebased = 100", row=1, col=1)
+        f2.update_yaxes(title_text="Relative strength", row=2, col=1)
+        st.plotly_chart(f2, width="stretch")
+        st.write(f"Over {rng}: **{ticker} {reb[ticker].iloc[-1]-100:+.1f}%** vs **{bench} {reb[bench].iloc[-1]-100:+.1f}%**")
+    except Exception as ex:
+        st.info(f"Benchmark data unavailable: {ex}")
+
+    # ---------- Verdict ----------
+    st.subheader("Overall verdict")
+    tw = sum(w for _, w in scores)
+    norm = sum(s for s, _ in scores) / tw if tw else 0
+    coverage = len(scores)
+    conf = "High" if coverage >= 5 else "Medium" if coverage >= 3 else "Low"
+    if norm >= 0.7:
+        st.markdown("### 🟢 Looks cheap / undervalued")
+    elif norm <= -0.7:
+        st.markdown("### 🔴 Looks expensive / overvalued")
+    else:
+        st.markdown("### 🟡 Looks fairly valued")
+    st.write(f"Composite score: **{norm:+.2f}** (scale -2 to +2) · Confidence: **{conf}** ({coverage} usable signals)")
+    for r in reasons:
+        st.write(f"- {r}")
+
+    st.warning("Simplified educational tool. Multiples from yfinance can be stale or inconsistent, and DCF output is highly "
+               "sensitive to growth and WACC. For cyclical, pre-profit, or speculative companies, "
+               "multiples and FCF-based DCF are often meaningless; treat the verdict as a prompt for research, not a signal.")
+
+except Exception as e:
+    st.error(f"Could not load data for {ticker}: {e}")

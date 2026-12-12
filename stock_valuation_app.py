@@ -134,6 +134,87 @@ def pro_chart(hist, title=""):
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
 
+def pro_chart2(hist, candles=False):
+    d = hist.copy()
+    d["SMA50"] = d["Close"].rolling(50).mean()
+    d["SMA200"] = d["Close"].rolling(200).mean()
+    delta = d["Close"].diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    d["RSI"] = 100 - 100 / (1 + gain / loss)
+    ema12 = d["Close"].ewm(span=12, adjust=False).mean()
+    ema26 = d["Close"].ewm(span=26, adjust=False).mean()
+    d["MACD"] = ema12 - ema26
+    d["SIG"] = d["MACD"].ewm(span=9, adjust=False).mean()
+    d["HIST"] = d["MACD"] - d["SIG"]
+
+    up, down = "#26a69a", "#ef5350"
+    grid = "rgba(255,255,255,0.07)"
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.03,
+                        row_heights=[0.58, 0.12, 0.15, 0.15])
+
+    if candles:
+        fig.add_trace(go.Candlestick(x=d.index, open=d["Open"], high=d["High"], low=d["Low"], close=d["Close"],
+                                     increasing=dict(line=dict(color=up, width=1), fillcolor=up),
+                                     decreasing=dict(line=dict(color=down, width=1), fillcolor=down),
+                                     name="Price", showlegend=False), row=1, col=1)
+    else:
+        fig.add_trace(go.Scatter(x=d.index, y=d["Close"], name="Price", mode="lines",
+                                 line=dict(color="#e0e0e0", width=2),
+                                 hovertemplate="%{y:,.2f}"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["SMA50"], name="SMA 50", mode="lines",
+                             line=dict(color="#ffb74d", width=1.3), hovertemplate="%{y:,.2f}"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["SMA200"], name="SMA 200", mode="lines",
+                             line=dict(color="#4fc3f7", width=1.3), hovertemplate="%{y:,.2f}"), row=1, col=1)
+
+    vcol = [up if c >= o else down for c, o in zip(d["Close"], d["Open"])]
+    fig.add_trace(go.Bar(x=d.index, y=d["Volume"], marker_color=vcol, opacity=0.7,
+                         name="Volume", showlegend=False), row=2, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["RSI"], name="RSI 14", mode="lines",
+                             line=dict(color="#ba68c8", width=1.3), showlegend=False), row=3, col=1)
+    fig.add_hline(y=70, line_dash="dot", line_color="gray", line_width=1, row=3, col=1)
+    fig.add_hline(y=30, line_dash="dot", line_color="gray", line_width=1, row=3, col=1)
+    hcol = [up if v >= 0 else down for v in d["HIST"].fillna(0)]
+    fig.add_trace(go.Bar(x=d.index, y=d["HIST"], marker_color=hcol, opacity=0.6,
+                         name="MACD hist", showlegend=False), row=4, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["MACD"], name="MACD", mode="lines",
+                             line=dict(color="#4fc3f7", width=1.2), showlegend=False), row=4, col=1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["SIG"], name="Signal", mode="lines",
+                             line=dict(color="#ffb74d", width=1.2), showlegend=False), row=4, col=1)
+
+    end = d.index[-1]
+    start = end - pd.Timedelta(days=365)
+    win = d.loc[d.index >= start]
+    ymin, ymax = win["Low"].min(), win["High"].max()
+    pad = (ymax - ymin) * 0.08
+    last = float(d["Close"].iloc[-1])
+    fig.add_hline(y=last, line_dash="dash", line_color="#9e9e9e", line_width=1,
+                  annotation_text=f"{last:,.2f}", annotation_position="right", row=1, col=1)
+
+    fig.update_xaxes(range=[start, end], rangeslider_visible=False, showgrid=False,
+                     rangebreaks=[dict(bounds=["sat", "mon"])],
+                     showspikes=True, spikemode="across", spikethickness=1, spikecolor="#757575", spikedash="dot")
+    fig.update_yaxes(gridcolor=grid, zeroline=False, side="right", showline=False)
+    fig.update_yaxes(range=[ymin - pad, ymax + pad], tickformat=",.2f", row=1, col=1)
+    fig.update_yaxes(title_text="Volume", title_font=dict(size=10), row=2, col=1)
+    fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], title_font=dict(size=10), row=3, col=1)
+    fig.update_yaxes(title_text="MACD", title_font=dict(size=10), row=4, col=1)
+    fig.update_xaxes(rangeselector=dict(
+        x=0, y=1.0, xanchor="left", yanchor="bottom",
+        bgcolor="rgba(255,255,255,0.08)", activecolor="#4fc3f7",
+        buttons=[dict(count=1, label="1M", step="month", stepmode="backward"),
+                 dict(count=3, label="3M", step="month", stepmode="backward"),
+                 dict(count=6, label="6M", step="month", stepmode="backward"),
+                 dict(count=1, label="1Y", step="year", stepmode="backward"),
+                 dict(count=3, label="3Y", step="year", stepmode="backward"),
+                 dict(step="all", label="All")]), row=1, col=1)
+    fig.update_layout(template="plotly_dark", height=860, hovermode="x unified",
+                      margin=dict(l=10, r=10, t=70, b=20),
+                      legend=dict(orientation="h", x=1, xanchor="right", y=1.0, yanchor="bottom"),
+                      font=dict(size=12), bargap=0.15,
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
+
 # ---------- Sidebar ----------
 with st.sidebar:
     st.header("Inputs")
@@ -172,7 +253,7 @@ try:
     net_debt = debt - cash
 
     st.header(f"{name} ({ticker})")
-    st.plotly_chart(pro_chart(hist), width="stretch")
+    st.plotly_chart(pro_chart2(hist), width="stretch", config={"displayModeBar": False})
     c = st.columns(5)
     c[0].metric("Price", f"{cur} {price:,.2f}")
     c[1].metric("Sector", info.get("sector", "N/A"))

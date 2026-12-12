@@ -215,6 +215,154 @@ def pro_chart2(hist, candles=True):
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
 
+def render_entry_check(info, hist, cf, price, net_debt, shares, growth, wacc, tg,
+                       currency="USD", peers_raw=""):
+    st.header("Valuation & Entry Check")
+
+    def dcf_ps(g, w, years=5):
+        try:
+            fcf = float(cf.loc["Free Cash Flow"].dropna().iloc[0])
+        except Exception:
+            return None
+        if fcf <= 0 or not shares or w <= tg:
+            return None
+        pv, cur_f = 0.0, fcf
+        for yr in range(1, years + 1):
+            cur_f *= (1 + g)
+            pv += cur_f / (1 + w) ** yr
+        pv += cur_f * (1 + tg) / (w - tg) / (1 + w) ** years
+        return (pv - net_debt) / shares
+
+    base = dcf_ps(growth, wacc)
+    bear = dcf_ps(growth - 0.03, wacc + 0.01)
+    bull = dcf_ps(growth + 0.03, wacc - 0.01)
+
+    peers = [p.strip().upper() for p in str(peers_raw).split(",") if p.strip()]
+    keys = {"Trailing P/E": "trailingPE", "Forward P/E": "forwardPE",
+            "EV/EBITDA": "enterpriseToEbitda", "Price/Sales": "priceToSalesTrailing12Months"}
+    peer_infos = []
+    for p in peers:
+        try:
+            peer_infos.append(load(p)[0])
+        except Exception:
+            pass
+    mult_rows, votes = [], []
+    for label, k in keys.items():
+        v = info.get(k)
+        pv_list = [i.get(k) for i in peer_infos
+                   if isinstance(i.get(k), (int, float)) and i.get(k) > 0]
+        if isinstance(v, (int, float)) and v > 0 and pv_list:
+            med = float(np.median(pv_list))
+            ratio = v / med
+            verdict = "cheaper" if ratio < 0.85 else ("richer" if ratio > 1.15 else "in line")
+            votes.append(-1 if verdict == "cheaper" else (1 if verdict == "richer" else 0))
+            mult_rows.append({"Multiple": label, "Stock": round(v, 2),
+                              "Peer median": round(med, 2), "Vs peers": verdict})
+
+    mos = None
+    if base is not None and base > 0:
+        mos = (base - price) / base
+    if mos is not None:
+        val = "Cheap" if mos >= 0.20 else ("Expensive" if mos < -0.10 else "Fairly valued")
+    elif votes:
+        s = sum(votes)
+        val = "Cheap" if s <= -2 else ("Expensive" if s >= 2 else "Fairly valued")
+    else:
+        val = "Unknown"
+
+    h = hist.copy()
+    close = h["Close"]
+    sma50 = close.rolling(50).mean().iloc[-1]
+    sma200 = close.rolling(200).mean().iloc[-1]
+    delta = close.diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    rsi_v = float((100 - 100 / (1 + gain / loss)).iloc[-1])
+    last = float(close.iloc[-1])
+    hi52 = float(close.tail(252).max())
+    dd = last / hi52 - 1
+    d50 = last / sma50 - 1 if pd.notna(sma50) else np.nan
+    uptrend = pd.notna(sma200) and last > sma200
+    golden = pd.notna(sma50) and pd.notna(sma200) and sma50 > sma200
+
+    checks = [
+        ("Price above 200-day average", "ok" if uptrend else "bad",
+         f"{(last / sma200 - 1) * 100:+.1f}%" if pd.notna(sma200) else "n/a"),
+        ("50-day above 200-day (golden cross)", "ok" if golden else "warn", "yes" if golden else "no"),
+        ("RSI 14", "ok" if 30 <= rsi_v <= 45 else ("warn" if rsi_v > 70 or rsi_v < 30 else "neutral"),
+         f"{rsi_v:.0f}"),
+        ("Distance to 50-day average",
+         "ok" if pd.notna(d50) and -0.03 <= d50 <= 0.03 else ("warn" if pd.notna(d50) and d50 > 0.10 else "neutral"),
+         f"{d50 * 100:+.1f}%" if pd.notna(d50) else "n/a"),
+        ("Drop from 52-week high", "ok" if -0.20 <= dd <= -0.05 else "neutral", f"{dd * 100:.1f}%"),
+    ]
+    if not uptrend:
+        timing = "Downtrend: wait for the trend to turn"
+    elif rsi_v > 70 or (pd.notna(d50) and d50 > 0.10):
+        timing = "Extended: wait for a pullback"
+    elif rsi_v <= 45 or (pd.notna(d50) and abs(d50) <= 0.03):
+        timing = "Pullback in an uptrend: favorable"
+    else:
+        timing = "Neutral"
+
+    if val == "Cheap" and timing.startswith("Pullback"):
+        overall = "Attractive entry zone"
+    elif val == "Cheap" and timing.startswith("Downtrend"):
+        overall = "Cheap but falling: scale in slowly or wait"
+    elif val == "Cheap":
+        overall = "Cheap: entry reasonable, timing neutral"
+    elif val == "Expensive":
+        overall = "Expensive: wait for a lower price"
+    elif val == "Fairly valued" and timing.startswith("Pullback"):
+        overall = "Fair price with a pullback: acceptable entry"
+    elif val == "Unknown":
+        overall = "Not enough data for a valuation verdict"
+    else:
+        overall = "Wait / watch"
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Valuation", val, f"{mos * 100:+.0f}% margin of safety" if mos is not None else None)
+    c2.metric("Timing", timing.split(":")[0])
+    c3.metric("Overall", overall.split(":")[0])
+    st.info(overall)
+
+    if base is not None:
+        st.subheader("Fair value and buy zones")
+        rows = [{"Level": "Fair value (base)", "Price": base},
+                {"Level": "Fair value (bear)", "Price": bear},
+                {"Level": "Fair value (bull)", "Price": bull}]
+        for m in (0.10, 0.20, 0.30):
+            rows.append({"Level": f"Buy below ({int(m * 100)}% margin of safety)", "Price": base * (1 - m)})
+        zt = pd.DataFrame(rows).dropna()
+        zt["Price"] = zt["Price"].map(lambda x: f"{x:,.2f} {currency}")
+        st.dataframe(zt, hide_index=True, width="stretch")
+
+        h1 = h.tail(252)
+        fig = go.Figure(go.Scatter(x=h1.index, y=h1["Close"], mode="lines",
+                                   line=dict(color="#e0e0e0", width=2), name="Price"))
+        fig.add_hline(y=base, line_color="#81c784", line_dash="dash", annotation_text="Fair value")
+        fig.add_hline(y=base * 0.8, line_color="#ffb74d", line_dash="dot", annotation_text="Buy below (20%)")
+        fig.add_hline(y=base * 0.7, line_color="#ef5350", line_dash="dot", annotation_text="Buy below (30%)")
+        fig.update_layout(template="plotly_dark", height=360, margin=dict(l=10, r=10, t=20, b=10),
+                          showlegend=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    else:
+        st.caption("DCF fair value not available (free cash flow missing or negative). "
+                   "Verdict is based on peer multiples only.")
+
+    if mult_rows:
+        st.subheader("Multiples vs peers")
+        st.dataframe(pd.DataFrame(mult_rows), hide_index=True, width="stretch")
+    elif not peers:
+        st.caption("Add peers in the sidebar to compare multiples.")
+
+    st.subheader("Timing checks")
+    icon = {"ok": "✅", "warn": "⚠️", "bad": "❌", "neutral": "➖"}
+    st.dataframe(pd.DataFrame([{"": icon[s], "Check": n, "Value": v} for n, s, v in checks]),
+                 hide_index=True, width="stretch")
+    st.caption("A cheap price can get cheaper, and RSI alone is no buy signal. "
+               "Results depend on your growth and discount-rate assumptions. Educational, not advice.")
+
 # ---------- Sidebar ----------
 with st.sidebar:
     st.header("Inputs")

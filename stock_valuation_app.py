@@ -134,7 +134,7 @@ def pro_chart(hist, title=""):
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
 
-def pro_chart2(hist, candles=False):
+def pro_chart2(hist, candles=True):
     d = hist.copy()
     d["SMA50"] = d["Close"].rolling(50).mean()
     d["SMA200"] = d["Close"].rolling(200).mean()

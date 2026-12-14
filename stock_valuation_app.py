@@ -8,8 +8,8 @@ from company_profile import tt, lang_selector, render_profile
 
 st.set_page_config(page_title="Stock Valuation Checker", page_icon="📈", layout="wide")
 lang_selector()
-st.title("📈 Stock Valuation Checker v3")
-st.caption("Relative valuation + net-debt-adjusted DCF + scenarios + reverse DCF + technical charts. Educational, not advice.")
+st.title(tt("app_title"))
+st.caption(tt("app_caption"))
 
 # ---------- Data ----------
 @st.cache_data(ttl=3600, show_spinner=False)

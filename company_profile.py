@@ -1,5 +1,6 @@
 import datetime as dt
 
+import numpy as np
 import pandas as pd
 import requests
 import streamlit as st
@@ -90,6 +91,88 @@ TX = {
                       "Les données proviennent de dépôts publiés par Yahoo Finance et peuvent être retardées ou incomplètes. Ce n'est pas une vue complète du portefeuille d'un investisseur."),
     "p_news": ("Recent news", "Aktuelle Nachrichten", "Actualités récentes"),
     "p_nonews": ("No news available.", "Keine Nachrichten verfügbar.", "Aucune actualité disponible."),
+
+    "f_header": ("Foundational metrics", "Grundlegende Kennzahlen", "Indicateurs fondamentaux"),
+    "f_metric": ("Metric", "Kennzahl", "Indicateur"),
+    "f_now": ("Current / TTM", "Aktuell / 12 Monate", "Actuel / 12 mois"),
+    "f_avg": ("Average of available years", "Durchschnitt der verfügbaren Jahre", "Moyenne des années disponibles"),
+    "f_means": ("What it tells you", "Aussage", "Ce que cela indique"),
+    "f_mcap": ("Market cap", "Marktkapitalisierung", "Capitalisation boursière"),
+    "f_mcap_d": ("Price to buy every share today.", "Preis, um alle Aktien heute zu kaufen.", "Prix pour acheter toutes les actions aujourd'hui."),
+    "f_ev": ("Enterprise value", "Unternehmenswert (EV)", "Valeur d'entreprise (VE)"),
+    "f_ev_d": ("Market cap plus debt minus cash; shows how much debt the company carries.",
+               "Marktkapitalisierung plus Schulden minus Kasse; zeigt die Schuldenlast.",
+               "Capitalisation plus dette moins trésorerie ; montre le poids de la dette."),
+    "f_rev": ("Revenue (TTM)", "Umsatz (12 Monate)", "Chiffre d'affaires (12 mois)"),
+    "f_rev_d": ("Sum of the last four reported quarters.", "Summe der letzten vier gemeldeten Quartale.", "Somme des quatre derniers trimestres publiés."),
+    "f_ni": ("Net income", "Nettogewinn", "Résultat net"),
+    "f_ni_d": ("Compare the last 12 months with the average: is a jump or drop sustainable?",
+               "Vergleich der letzten 12 Monate mit dem Durchschnitt: Ist ein Sprung oder Rückgang nachhaltig?",
+               "Compare les 12 derniers mois à la moyenne : un bond ou une baisse est-il durable ?"),
+    "f_pe": ("P/E (market cap / net income)", "KGV (Marktkap. / Nettogewinn)", "PER (capitalisation / résultat net)"),
+    "f_pe_d": ("A low P/E is not automatically cheap; growth matters.", "Ein niedriges KGV ist nicht automatisch günstig; Wachstum zählt.",
+               "Un PER bas n'est pas forcément bon marché ; la croissance compte."),
+    "f_ps": ("Price/Sales", "Kurs/Umsatz", "Cours/CA"),
+    "f_ps_d": ("Best for comparing firms in the same industry.", "Am besten zum Vergleich innerhalb einer Branche.", "Idéal pour comparer des entreprises du même secteur."),
+    "f_pm": ("Profit margin", "Gewinnmarge", "Marge bénéficiaire"),
+    "f_pm_d": ("Share of revenue that ends up as profit.", "Anteil des Umsatzes, der als Gewinn bleibt.", "Part du chiffre d'affaires qui devient bénéfice."),
+    "f_gm": ("Gross margin", "Bruttomarge", "Marge brute"),
+    "f_gm_d": ("High gross margins let profit grow faster than revenue, if the moat holds.",
+               "Hohe Bruttomargen lassen den Gewinn schneller wachsen als den Umsatz, wenn der Burggraben hält.",
+               "Une marge brute élevée fait croître le bénéfice plus vite que le CA, si l'avantage concurrentiel tient."),
+    "f_cagr": ("Revenue growth per year (CAGR, {n} yrs)", "Umsatzwachstum pro Jahr (CAGR, {n} J.)", "Croissance annuelle du CA (TCAC, {n} ans)"),
+    "f_cagr_d": ("Check whether growth is organic or bought through acquisitions.", "Prüfe, ob das Wachstum organisch oder zugekauft ist.",
+                 "Vérifiez si la croissance est organique ou achetée."),
+    "f_fcf": ("Free cash flow", "Free Cashflow", "Flux de trésorerie libre"),
+    "f_fcf_d": ("Operating cash flow minus capex; the lifeblood of the business.", "Operativer Cashflow minus Investitionen; die Lebensader des Unternehmens.",
+                "Flux opérationnel moins investissements ; le sang du business."),
+    "f_pfcf": ("Price / free cash flow", "Kurs / Free Cashflow", "Cours / flux de trésorerie libre"),
+    "f_pfcf_d": ("Like the P/E, but based on cash instead of accounting profit.", "Wie das KGV, aber auf Cash statt Buchgewinn.",
+                 "Comme le PER, mais basé sur le cash plutôt que sur le bénéfice comptable."),
+    "f_dy": ("Dividend yield (trailing / forward)", "Dividendenrendite (letzte 12 M. / erwartet)", "Rendement du dividende (12 mois / prévu)"),
+    "f_dy_d": ("Dividends over the last 12 months and the expected next year, based on today's price.",
+               "Dividenden der letzten 12 Monate und des erwarteten nächsten Jahres, bezogen auf den heutigen Kurs.",
+               "Dividendes des 12 derniers mois et de l'année à venir, sur la base du cours actuel."),
+    "f_payout": ("Dividends paid / free cash flow", "Gezahlte Dividenden / Free Cashflow", "Dividendes versés / flux de trésorerie libre"),
+    "f_payout_d": ("Above 50% means: make sure it stays affordable in a bad year.", "Über 50 % heißt: Prüfe, ob sie auch in einem schlechten Jahr bezahlbar bleibt.",
+                   "Au-dessus de 50 % : vérifiez que c'est soutenable dans une mauvaise année."),
+    "f_roic": ("Return on invested capital (ROIC)", "Kapitalrendite (ROIC)", "Rentabilité du capital investi (ROIC)"),
+    "f_roic_d": ("High returns on capital deserve a premium; TTM above the average is a good sign.",
+                 "Hohe Kapitalrenditen verdienen einen Aufschlag; aktuell über dem Durchschnitt ist ein gutes Zeichen.",
+                 "Un fort rendement du capital mérite une prime ; un TTM supérieur à la moyenne est bon signe."),
+    "f_acq": ("Net acquisitions (available years)", "Netto-Übernahmen (verfügbare Jahre)", "Acquisitions nettes (années disponibles)"),
+    "f_acq_d": ("Low growth plus high acquisitions is a red flag. Compare with company size.",
+                "Niedriges Wachstum plus hohe Zukäufe ist ein Warnsignal. Vergleiche mit der Unternehmensgröße.",
+                "Faible croissance et acquisitions élevées : signal d'alerte. Comparez à la taille de l'entreprise."),
+    "f_obs": ("Questions these numbers raise", "Fragen, die diese Zahlen aufwerfen", "Questions que ces chiffres soulèvent"),
+    "o_ni_hi": ("Net income (12 months) is far above its average: is the jump sustainable or a one-time event?",
+                "Der Nettogewinn (12 Monate) liegt weit über dem Durchschnitt: Ist der Sprung nachhaltig oder ein Einmaleffekt?",
+                "Le résultat net (12 mois) dépasse largement sa moyenne : le bond est-il durable ou exceptionnel ?"),
+    "o_ni_lo": ("Net income (12 months) is far below its average: what changed?",
+                "Der Nettogewinn (12 Monate) liegt weit unter dem Durchschnitt: Was hat sich geändert?",
+                "Le résultat net (12 mois) est très inférieur à sa moyenne : qu'est-ce qui a changé ?"),
+    "o_ni_fcf": ("Net income is much higher than free cash flow: be careful and research why.",
+                 "Der Nettogewinn liegt deutlich über dem Free Cashflow: Vorsicht, finde den Grund heraus.",
+                 "Le résultat net dépasse nettement le flux de trésorerie libre : prudence, cherchez pourquoi."),
+    "o_payout": ("Dividends take more than 50% of free cash flow: check affordability.",
+                 "Dividenden brauchen über 50 % des Free Cashflows: Prüfe die Tragfähigkeit.",
+                 "Les dividendes absorbent plus de 50 % du flux de trésorerie libre : vérifiez la soutenabilité."),
+    "o_roic_up": ("ROIC is above its average: the company is using capital better over time.",
+                  "Der ROIC liegt über dem Durchschnitt: Das Unternehmen nutzt sein Kapital zunehmend besser.",
+                  "Le ROIC dépasse sa moyenne : l'entreprise utilise mieux son capital."),
+    "o_roic_dn": ("ROIC is below its average: returns on capital are slipping.",
+                  "Der ROIC liegt unter dem Durchschnitt: Die Kapitalrendite sinkt.",
+                  "Le ROIC est inférieur à sa moyenne : le rendement du capital recule."),
+    "o_acq": ("Slow revenue growth combined with large acquisitions suggests growth is bought, not organic.",
+              "Langsames Umsatzwachstum bei hohen Zukäufen deutet auf gekauftes statt organisches Wachstum hin.",
+              "Une croissance lente du CA associée à de fortes acquisitions suggère une croissance achetée."),
+    "o_none": ("No notable flags from the available data.", "Keine auffälligen Hinweise in den verfügbaren Daten.",
+               "Aucun signal notable dans les données disponibles."),
+    "f_note": ("Yahoo Finance provides only about 4 annual and 5 quarterly reports, so 5- and 10-year averages are replaced by the average of the available years. Definitions follow the Everything Money foundational metrics. ROIC is estimated as operating income after tax divided by invested capital.",
+               "Yahoo Finance liefert nur etwa 4 Jahres- und 5 Quartalsberichte; 5- und 10-Jahres-Durchschnitte werden daher durch den Durchschnitt der verfügbaren Jahre ersetzt. Die Definitionen folgen den Foundational Metrics von Everything Money. Der ROIC wird als Betriebsergebnis nach Steuern geteilt durch das investierte Kapital geschätzt.",
+               "Yahoo Finance ne fournit qu'environ 4 rapports annuels et 5 trimestriels ; les moyennes sur 5 et 10 ans sont donc remplacées par la moyenne des années disponibles. Les définitions suivent les indicateurs fondamentaux d'Everything Money. Le ROIC est estimé comme le résultat d'exploitation après impôt divisé par le capital investi."),
+    "f_nodata": ("No financial statements available for this stock.", "Für diese Aktie liegen keine Finanzberichte vor.",
+                 "Aucun état financier disponible pour cette action."),
     "na": ("n/a", "k. A.", "n.d."),
     "reco_strong_buy": ("Strong buy", "Stark kaufen", "Achat fort"),
     "reco_buy": ("Buy", "Kaufen", "Acheter"),
@@ -323,3 +406,179 @@ def render_profile(info, symbol):
                         unsafe_allow_html=True)
     else:
         st.caption(tt("p_nonews"))
+
+
+# ---------- Foundational metrics ----------
+@st.cache_data(ttl=3600, show_spinner=False)
+def _statements(symbol):
+    tk = yf.Ticker(symbol)
+    out = {}
+    for key, attr in (("inc_a", "income_stmt"), ("inc_q", "quarterly_income_stmt"),
+                      ("cf_a", "cashflow"), ("cf_q", "quarterly_cashflow"),
+                      ("bs_a", "balance_sheet"), ("bs_q", "quarterly_balance_sheet")):
+        try:
+            d = getattr(tk, attr)
+            out[key] = d if d is not None else pd.DataFrame()
+        except Exception:
+            out[key] = pd.DataFrame()
+    try:
+        out["div"] = tk.dividends
+    except Exception:
+        out["div"] = pd.Series(dtype=float)
+    return out
+
+
+def _row(df, names):
+    if df is None or df.empty:
+        return pd.Series(dtype=float)
+    for nm in names:
+        if nm in df.index:
+            s = pd.to_numeric(df.loc[nm], errors="coerce").dropna()
+            s.index = pd.to_datetime(s.index)
+            return s.sort_index()
+    return pd.Series(dtype=float)
+
+
+def _ttm(s):
+    return float(s.tail(4).sum()) if len(s) >= 4 else None
+
+
+def _avg(s):
+    return float(s.mean()) if len(s) else None
+
+
+def _ratio(a, b):
+    return a / b if a is not None and b not in (None, 0) and b == b else None
+
+
+def foundation_data(symbol, info):
+    s = _statements(symbol)
+    price = _n(info.get("currentPrice")) or _n(info.get("regularMarketPrice"))
+    mcap = _n(info.get("marketCap"))
+    rev_q = _row(s["inc_q"], ["Total Revenue", "Operating Revenue"])
+    ni_q = _row(s["inc_q"], ["Net Income", "Net Income Common Stockholders"])
+    gp_q = _row(s["inc_q"], ["Gross Profit"])
+    op_q = _row(s["inc_q"], ["Operating Income"])
+    tax_q = _row(s["inc_q"], ["Tax Provision"])
+    pre_q = _row(s["inc_q"], ["Pretax Income"])
+    fcf_q = _row(s["cf_q"], ["Free Cash Flow"])
+    dv_q = _row(s["cf_q"], ["Cash Dividends Paid", "Common Stock Dividend Paid"])
+    rev_a = _row(s["inc_a"], ["Total Revenue", "Operating Revenue"])
+    ni_a = _row(s["inc_a"], ["Net Income", "Net Income Common Stockholders"])
+    op_a = _row(s["inc_a"], ["Operating Income"])
+    tax_a = _row(s["inc_a"], ["Tax Provision"])
+    pre_a = _row(s["inc_a"], ["Pretax Income"])
+    fcf_a = _row(s["cf_a"], ["Free Cash Flow"])
+    acq_a = _row(s["cf_a"], ["Net Business Purchase And Sale", "Purchase Of Business"])
+    ic_a = _row(s["bs_a"], ["Invested Capital"])
+    ic_q = _row(s["bs_q"], ["Invested Capital"])
+
+    d = {"mcap": mcap, "ev": _n(info.get("enterpriseValue")), "years": len(ni_a)}
+    d["rev"] = _ttm(rev_q) or _n(info.get("totalRevenue"))
+    d["ni"] = _ttm(ni_q) or _n(info.get("netIncomeToCommon"))
+    d["ni_avg"] = _avg(ni_a)
+    d["pe"], d["pe_avg"] = _ratio(mcap, d["ni"]), _ratio(mcap, d["ni_avg"])
+    d["ps"] = _ratio(mcap, d["rev"])
+    d["pm"] = _ratio(d["ni"], d["rev"])
+    pm_y = (ni_a / rev_a).dropna() if len(ni_a) and len(rev_a) else pd.Series(dtype=float)
+    d["pm_avg"] = _avg(pm_y)
+    gp, rv = _ttm(gp_q), _ttm(rev_q)
+    d["gm"] = _ratio(gp, rv)
+    if len(rev_a) >= 2 and rev_a.iloc[0] > 0 and rev_a.iloc[-1] > 0:
+        n = len(rev_a) - 1
+        d["cagr"], d["cagr_n"] = (rev_a.iloc[-1] / rev_a.iloc[0]) ** (1 / n) - 1, n
+    else:
+        d["cagr"], d["cagr_n"] = None, 0
+    d["fcf"] = _ttm(fcf_q) or _n(info.get("freeCashflow"))
+    d["fcf_avg"] = _avg(fcf_a)
+    d["pfcf"], d["pfcf_avg"] = _ratio(mcap, d["fcf"]), _ratio(mcap, d["fcf_avg"])
+    div = s["div"]
+    d["dy"] = None
+    if div is not None and len(div) and price:
+        idx = pd.DatetimeIndex(div.index)
+        now = pd.Timestamp.now(tz=idx.tz) if idx.tz is not None else pd.Timestamp.now()
+        d["dy"] = float(div[idx >= now - pd.Timedelta(days=365)].sum()) / price
+    rate = _n(info.get("dividendRate"))
+    d["dy_fwd"] = rate / price if rate and price else None
+    paid = abs(_ttm(dv_q)) if _ttm(dv_q) is not None else None
+    d["payout"] = _ratio(paid, d["fcf"]) if d["fcf"] and d["fcf"] > 0 else None
+
+    def nopat(op, tax, pre):
+        rate_ = _ratio(tax, pre)
+        rate_ = 0.21 if rate_ is None or rate_ < 0 or rate_ > 0.35 else rate_
+        return op * (1 - rate_) if op is not None else None
+
+    ic_now = float(ic_q.iloc[-1]) if len(ic_q) else (float(ic_a.iloc[-1]) if len(ic_a) else None)
+    d["roic"] = _ratio(nopat(_ttm(op_q), _ttm(tax_q), _ttm(pre_q)), ic_now)
+    vals = []
+    for dt_ in op_a.index:
+        if dt_ in ic_a.index and dt_ in tax_a.index and dt_ in pre_a.index:
+            v = ratio(nopat(float(op_a[dt]), float(tax_a[dt_]), float(pre_a[dt_])), float(ic_a[dt_]))
+            if v is not None:
+                vals.append(v)
+    d["roic_avg"] = float(np.mean(vals)) if vals else None
+    d["acq"] = float(-acq_a.sum()) if len(acq_a) else None
+    d["acq_vs_rev"] = _ratio(d["acq"], float(rev_a.sum())) if d["acq"] is not None and len(rev_a) else None
+    d["has_data"] = any(d[k] is not None for k in ("rev", "ni", "fcf"))
+    return d
+
+
+def render_foundations(symbol, info):
+    info = info or {}
+    d = foundation_data(symbol, info)
+    st.subheader(tt("f_header"))
+    if not d["has_data"]:
+        st.info(tt("f_nodata"))
+        return
+
+    def money(v):
+        return _big(v) if v is not None else tt("na")
+
+    def mult(v):
+        return f"{v:.1f}x" if v is not None and v > 0 else tt("na")
+
+    def pc(v, dg=1):
+        return f"{v * 100:.{dg}f}%" if v is not None else tt("na")
+
+    cagr_label = tt("f_cagr", n=d["cagr_n"]) if d["cagr_n"] else tt("f_cagr", n="-")
+    rows = [
+        (tt("f_mcap"), money(d["mcap"]), "", tt("f_mcap_d")),
+        (tt("f_ev"), money(d["ev"]), "", tt("f_ev_d")),
+        (tt("f_rev"), money(d["rev"]), "", tt("f_rev_d")),
+        (tt("f_ni"), money(d["ni"]), money(d["ni_avg"]), tt("f_ni_d")),
+        (tt("f_pe"), mult(d["pe"]), mult(d["pe_avg"]), tt("f_pe_d")),
+        (tt("f_ps"), mult(d["ps"]), "", tt("f_ps_d")),
+        (tt("f_pm"), pc(d["pm"]), pc(d["pm_avg"]), tt("f_pm_d")),
+        (tt("f_gm"), pc(d["gm"]), "", tt("f_gm_d")),
+        (cagr_label, pc(d["cagr"]), "", tt("f_cagr_d")),
+        (tt("f_fcf"), money(d["fcf"]), money(d["fcf_avg"]), tt("f_fcf_d")),
+        (tt("f_pfcf"), mult(d["pfcf"]), mult(d["pfcf_avg"]), tt("f_pfcf_d")),
+        (tt("f_dy"), f"{pc(d['dy'], 2)} / {pc(d['dy_fwd'], 2)}", "", tt("f_dy_d")),
+        (tt("f_payout"), pc(d["payout"], 0), "", tt("f_payout_d")),
+        (tt("f_roic"), pc(d["roic"]), pc(d["roic_avg"]), tt("f_roic_d")),
+        (tt("f_acq"), money(d["acq"]), "", tt("f_acq_d")),
+    ]
+    st.dataframe(pd.DataFrame(rows, columns=[tt("f_metric"), tt("f_now"), tt("f_avg"), tt("f_means")]),
+                 hide_index=True, width="stretch")
+
+    obs = []
+    if d["ni"] and d["ni_avg"] and d["ni_avg"] > 0:
+        if d["ni"] > 1.5 * d["ni_avg"]:
+            obs.append(tt("o_ni_hi"))
+        elif d["ni"] < 0.67 * d["ni_avg"]:
+            obs.append(tt("o_ni_lo"))
+    if d["ni"] and d["fcf"] and d["ni"] > 1.3 * d["fcf"] > 0:
+        obs.append(tt("o_ni_fcf"))
+    if d["payout"] and d["payout"] > 0.5:
+        obs.append(tt("o_payout"))
+    if d["roic"] is not None and d["roic_avg"] is not None:
+        if d["roic"] > d["roic_avg"] * 1.1:
+            obs.append(tt("o_roic_up"))
+        elif d["roic"] < d["roic_avg"] * 0.9:
+            obs.append(tt("o_roic_dn"))
+    if d["cagr"] is not None and d["cagr"] < 0.05 and d["acq_vs_rev"] and d["acq_vs_rev"] > 0.05:
+        obs.append(tt("o_acq"))
+    st.markdown("*" + tt("f_obs") + "*")
+    for o in (obs or [tt("o_none")]):
+        st.markdown("- " + o)
+    st.caption(tt("f_note"))

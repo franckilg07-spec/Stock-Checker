@@ -173,12 +173,18 @@ def _body(symbol, rng, kind, ext, indicators):
 def render_intraday(symbol):
     st.subheader(_t("hdr"))
     c1, c2, c3 = st.columns([2, 2, 1])
-    rng = c1.radio(_t("range"), ["1", "5"], horizontal=True, key="id_rng_" + symbol,
+    rng = c1.radio(t("range"), ["1", "5"], horizontal=True, key="id_rng" + symbol,
                    format_func=lambda x: _t("r" + x))
-    kind = c2.radio(_t("kind"), ["candle", "line"], horizontal=True, key="id_kind_" + symbol,
+    kind = c2.radio(t("kind"), ["candle", "line"], horizontal=True, key="id_kind" + symbol,
                     format_func=_t)
-    c3.button(_t("refresh"), key="id_ref_" + symbol)
+    c3.button(t("refresh"), key="id_ref" + symbol)
     d1, d2, d3 = st.columns([3, 2, 2])
-    indicators = d1.multiselect(_t("ind"), ["vwap", "ema"], default=["vwap"], key="id_ind_" + symbol,
+    indicators = d1.multiselect(t("ind"), ["vwap", "ema"], default=["vwap"], key="id_ind" + symbol,
                                 format_func=_t)
-    ext = d2.checkbox(_t("ext"), value=False, key="id_ext_" + symbo
+    ext = d2.checkbox(t("ext"), value=False, key="id_ext" + symbol)
+    auto = d3.checkbox(t("auto"), value=False, key="id_auto" + symbol)
+
+    if auto and hasattr(st, "fragment"):
+        st.fragment(run_every=60)(_body)(symbol, rng, kind, ext, indicators)
+    else:
+        _body(symbol, rng, kind, ext, indicators)

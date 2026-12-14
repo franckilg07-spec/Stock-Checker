@@ -1,8 +1,9 @@
-streamlit
-yfinance
-pandas
-numpy
-plotly
-xgboost
-scipy
-scikit-learn
+streamlit>=1.40
+yfinance>=0.2.54
+pandas>=2.2
+numpy>=1.26
+plotly>=5.24
+xgboost>=2.1
+scipy>=1.13
+scikit-learn>=1.5
+requests>=2.32

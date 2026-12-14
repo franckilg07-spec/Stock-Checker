@@ -57,12 +57,12 @@ def _load(symbol, period, interval, prepost):
 def render_intraday(symbol):
     st.subheader(_t("hdr"))
     c1, c2, c3 = st.columns([2, 2, 1])
-    rng = c1.radio(_t("range"), ["1", "5"], horizontal=True, key="id_rng_" + symbol,
+    rng = c1.radio(t("range"), ["1", "5"], horizontal=True, key="id_rng" + symbol,
                    format_func=lambda x: _t("r" + x))
-    kind = c2.radio(_t("kind"), ["candle", "line"], horizontal=True, key="id_kind_" + symbol,
+    kind = c2.radio(t("kind"), ["candle", "line"], horizontal=True, key="id_kind" + symbol,
                     format_func=_t)
-    c3.button(_t("refresh"), key="id_ref_" + symbol)
-    ext = st.checkbox(_t("ext"), value=False, key="id_ext_" + symbol)
+    c3.button(t("refresh"), key="id_ref" + symbol)
+    ext = st.checkbox(t("ext"), value=False, key="id_ext" + symbol)
 
     period, interval = ("1d", "5m") if rng == "1" else ("5d", "15m")
     try:
@@ -87,12 +87,42 @@ def render_intraday(symbol):
     m[3].metric(_t("lo"), f"{float(h['Low'].min()):,.2f}")
     st.caption(_t("session", d=f"{h.index[-1]:%d.%m.%Y %H:%M}"))
 
-    typical = (h["High"] + h["Low"] + h["Close"]) / 3
-    day = pd.Series(h.index.date, index=h.index)
-    vol = h["Volume"].fillna(0)
-    vwap = (typical * vol).groupby(day).cumsum() / vol.groupby(day).cumsum().replace(0, np.nan)
+    try:
+        typical = (h["High"] + h["Low"] + h["Close"]) / 3
+        day = pd.Series(h.index.date, index=h.index)
+        vol = h["Volume"].fillna(0)
+        vwap = (typical * vol).groupby(day).cumsum() / vol.groupby(day).cumsum().replace(0, np.nan)
 
-    x = h.index.strftime("%d.%m %H:%M") if rng == "5" else h.index
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25], vertical_spacing=0.03)
-    if kind == "candle":
-        fig.ad
+        idx = h.index
+        if getattr(idx, "tz", None) is not None:
+            idx = idx.tz_localize(None)
+        x = list(idx.strftime("%d.%m %H:%M")) if rng == "5" else list(idx.to_pydatetime())
+        o, hi_, lo_, cl = (h[k].astype(float).tolist() for k in ("Open", "High", "Low", "Close"))
+        volume = vol.astype(float).tolist()
+        colors = ["#26a69a" if c_ >= o_ else "#ef5350" for c_, o_ in zip(cl, o)]
+
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25], vertical_spacing=0.03)
+        if kind == "candle":
+            fig.add_trace(go.Candlestick(x=x, open=o, high=hi_, low=lo_, close=cl,
+                                         name="OHLC", showlegend=False), row=1, col=1)
+        else:
+            fig.add_trace(go.Scatter(x=x, y=cl, mode="lines", line=dict(width=2), name="Close",
+                                     showlegend=False), row=1, col=1)
+        fig.add_trace(go.Scatter(x=x, y=vwap.astype(float).tolist(), mode="lines", name=_t("vwap"),
+                                 line=dict(color="#ffb74d", width=1.5)), row=1, col=1)
+        if prev:
+            fig.add_trace(go.Scatter(x=[x[0], x[-1]], y=[prev, prev], mode="lines", name=_t("prev"),
+                                     line=dict(color="#9e9e9e", width=1, dash="dot")), row=1, col=1)
+        fig.add_trace(go.Bar(x=x, y=volume, marker_color=colors, name=_t("vol"), showlegend=False),
+                      row=2, col=1)
+        fig.update_xaxes(rangeslider_visible=False)
+        if rng == "5":
+            fig.update_xaxes(type="category", nticks=8, tickangle=-30)
+        fig.update_layout(template="plotly_dark", height=560, margin=dict(l=10, r=10, t=20, b=10),
+                          legend=dict(orientation="h", y=1.05), hovermode="x unified",
+                          paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+        st.plotly_chart(fig, width="stretch")
+    except Exception as e:
+        st.warning(f"Chart error ({type(e)._name_}): {e}")
+        st.line_chart(h["Close"])
+    st.caption(_t("note"))

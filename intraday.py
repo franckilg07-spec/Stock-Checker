@@ -6,7 +6,7 @@ import yfinance as yf
 from plotly.subplots import make_subplots
 
 DEFAULT_LANG = "de"
-_I = {"en": 0, "de": 1, "fr": 2}
+LANG_IDX = {"en": 0, "de": 1, "fr": 2}
 TX = {
     "hdr": ("Intraday chart", "Tageschart (Intraday)", "Graphique intraday"),
     "range": ("Range", "Zeitraum", "Période"),
@@ -44,14 +44,14 @@ TX = {
 }
 
 
-def _t(k, **kw):
+def txt(k, **kw):
     lang = st.session_state.get("lang", DEFAULT_LANG)
-    s = TX[k][_I.get(lang, 0)]
+    s = TX[k][LANG_IDX.get(lang, 0)]
     return s.format(**kw) if kw else s
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def _load(symbol, interval, prepost):
+def load_bars(symbol, interval, prepost):
     tk = yf.Ticker(symbol)
     h = tk.history(period="5d", interval=interval, prepost=prepost, auto_adjust=False)
     prev = None
@@ -66,7 +66,7 @@ def _load(symbol, interval, prepost):
     return h, prev
 
 
-def _prepare(h, rng):
+def prepare_bars(h, rng):
     h = h.copy()
     h = h[~h.index.duplicated(keep="last")].sort_index()
     for col in ("Open", "High", "Low", "Close"):
@@ -86,39 +86,39 @@ def _prepare(h, rng):
     return h
 
 
-def _body(symbol, rng, kind, ext, indicators):
+def draw_body(symbol, rng, kind, ext, indicators):
     interval = "5m" if rng == "1" else "15m"
     try:
-        raw, prev = _load(symbol, interval, ext)
+        raw, prev = load_bars(symbol, interval, ext)
     except Exception:
         raw, prev = pd.DataFrame(), None
     if raw is None or raw.empty:
-        st.info(_t("nodata"))
+        st.info(txt("nodata"))
         return
-    h = _prepare(raw, rng)
+    h = prepare_bars(raw, rng)
     if h.empty:
-        st.info(_t("nodata"))
+        st.info(txt("nodata"))
         return
 
     last = float(h["Close"].iloc[-1])
     first = float(h["Close"].iloc[0])
     m = st.columns(5)
-    m[0].metric(_t("last"), f"{last:,.2f}")
+    m[0].metric(txt("last"), f"{last:,.2f}")
     if rng == "1" and prev:
-        m[1].metric(_t("chg_prev"), f"{(last / prev - 1) * 100:+.2f}%", f"{last - prev:+.2f}")
+        m[1].metric(txt("chg_prev"), f"{(last / prev - 1) * 100:+.2f}%", f"{last - prev:+.2f}")
     else:
-        m[1].metric(_t("chg_rng"), f"{(last / first - 1) * 100:+.2f}%", f"{last - first:+.2f}")
-    m[2].metric(_t("hi"), f"{float(h['High'].max()):,.2f}")
-    m[3].metric(_t("lo"), f"{float(h['Low'].min()):,.2f}")
-    m[4].metric(_t("vol"), f"{float(h['Volume'].sum()):,.0f}")
+        m[1].metric(txt("chg_rng"), f"{(last / first - 1) * 100:+.2f}%", f"{last - first:+.2f}")
+    m[2].metric(txt("hi"), f"{float(h['High'].max()):,.2f}")
+    m[3].metric(txt("lo"), f"{float(h['Low'].min()):,.2f}")
+    m[4].metric(txt("vol"), f"{float(h['Volume'].sum()):,.0f}")
 
     tz = getattr(h.index, "tz", None)
-    st.caption(_t("session", d=f"{h.index[-1]:%d.%m.%Y %H:%M}", tz=str(tz) if tz else "local"))
+    st.caption(txt("session", d=f"{h.index[-1]:%d.%m.%Y %H:%M}", tz=str(tz) if tz else "local"))
     try:
         now = pd.Timestamp.now(tz=tz) if tz is not None else pd.Timestamp.now()
         age = (now - h.index[-1]).total_seconds() / 60
         if age > 30:
-            st.caption(_t("stale", m=int(age)))
+            st.caption(txt("stale", m=int(age)))
     except Exception:
         pass
 
@@ -143,15 +143,15 @@ def _body(symbol, rng, kind, ext, indicators):
             fig.add_trace(go.Scatter(x=x, y=cl, mode="lines", line=dict(width=2, color="#64b5f6"),
                                      name="Close", showlegend=False), row=1, col=1)
         if "vwap" in indicators:
-            fig.add_trace(go.Scatter(x=x, y=vwap.astype(float).tolist(), mode="lines", name=_t("vwap"),
+            fig.add_trace(go.Scatter(x=x, y=vwap.astype(float).tolist(), mode="lines", name=txt("vwap"),
                                      line=dict(color="#ffb74d", width=1.5)), row=1, col=1)
         if "ema" in indicators:
-            fig.add_trace(go.Scatter(x=x, y=ema.astype(float).tolist(), mode="lines", name=_t("ema"),
+            fig.add_trace(go.Scatter(x=x, y=ema.astype(float).tolist(), mode="lines", name=txt("ema"),
                                      line=dict(color="#ba68c8", width=1.3)), row=1, col=1)
         if rng == "1" and prev:
-            fig.add_trace(go.Scatter(x=[x[0], x[-1]], y=[prev, prev], mode="lines", name=_t("prev"),
+            fig.add_trace(go.Scatter(x=[x[0], x[-1]], y=[prev, prev], mode="lines", name=txt("prev"),
                                      line=dict(color="#9e9e9e", width=1, dash="dot")), row=1, col=1)
-        fig.add_trace(go.Bar(x=x, y=vol.tolist(), marker_color=colors, name=_t("vol"), showlegend=False),
+        fig.add_trace(go.Bar(x=x, y=vol.tolist(), marker_color=colors, name=txt("vol"), showlegend=False),
                       row=2, col=1)
         lo_all, hi_all = min(lo_), max(hi_)
         pad = (hi_all - lo_all) * 0.05 or hi_all * 0.01
@@ -165,26 +165,26 @@ def _body(symbol, rng, kind, ext, indicators):
                           paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
         st.plotly_chart(fig, width="stretch")
     except Exception as e:
-        st.warning(_t("chart_err", e=f"{type(e).__name__}: {e}"))
+        st.warning(txt("chart_err", e=f"{type(e)._name_}: {e}"))
         st.line_chart(h["Close"])
-    st.caption(_t("note"))
+    st.caption(txt("note"))
 
 
 def render_intraday(symbol):
-    st.subheader(_t("hdr"))
+    st.subheader(txt("hdr"))
     c1, c2, c3 = st.columns([2, 2, 1])
-    rng = c1.radio(t("range"), ["1", "5"], horizontal=True, key="id_rng" + symbol,
-                   format_func=lambda x: _t("r" + x))
-    kind = c2.radio(t("kind"), ["candle", "line"], horizontal=True, key="id_kind" + symbol,
-                    format_func=_t)
-    c3.button(t("refresh"), key="id_ref" + symbol)
+    rng = c1.radio(txt("range"), ["1", "5"], horizontal=True, key="id_rng_" + symbol,
+                   format_func=lambda x: txt("r" + x))
+    kind = c2.radio(txt("kind"), ["candle", "line"], horizontal=True, key="id_kind_" + symbol,
+                    format_func=txt)
+    c3.button(txt("refresh"), key="id_ref_" + symbol)
     d1, d2, d3 = st.columns([3, 2, 2])
-    indicators = d1.multiselect(t("ind"), ["vwap", "ema"], default=["vwap"], key="id_ind" + symbol,
-                                format_func=_t)
-    ext = d2.checkbox(t("ext"), value=False, key="id_ext" + symbol)
-    auto = d3.checkbox(t("auto"), value=False, key="id_auto" + symbol)
+    indicators = d1.multiselect(txt("ind"), ["vwap", "ema"], default=["vwap"], key="id_ind_" + symbol,
+                                format_func=txt)
+    ext = d2.checkbox(txt("ext"), value=False, key="id_ext_" + symbol)
+    auto = d3.checkbox(txt("auto"), value=False, key="id_auto_" + symbol)
 
     if auto and hasattr(st, "fragment"):
-        st.fragment(run_every=60)(_body)(symbol, rng, kind, ext, indicators)
+        st.fragment(run_every=60)(draw_body)(symbol, rng, kind, ext, indicators)
     else:
-        _body(symbol, rng, kind, ext, indicators)
+        draw_body(symbol, rng, kind, ext, indicators)

@@ -5,7 +5,7 @@ import streamlit as st
 import yfinance as yf
 from plotly.subplots import make_subplots
 
-from company_profile import tt, lang_selector, render_profile
+from company_profile import tt, lang_selector, render_profile, render_foundations
 from intraday import render_intraday
 
 st.set_page_config(page_title="Stock Valuation Checker", page_icon="📈", layout="wide")
@@ -15,6 +15,11 @@ _I = {"en": 0, "de": 1, "fr": 2}
 M = {
     "tab_over": ("Overview", "Überblick", "Aperçu"),
     "tab_val": ("Valuation", "Bewertung", "Valorisation"),
+    "tab_found": ("Key metrics", "Kennzahlen", "Indicateurs"),
+    "pfcf": ("Price/FCF", "Kurs/FCF", "Cours/FCF"),
+    "pmargin": ("Profit margin", "Gewinnmarge", "Marge bénéficiaire"),
+    "gmargin": ("Gross margin", "Bruttomarge", "Marge brute"),
+    "fcf": ("Free cash flow", "Free Cashflow", "Flux de trésorerie libre"),
     "tab_entry": ("Entry check", "Einstiegs-Check", "Point d'entrée"),
     "tab_co": ("Company", "Unternehmen", "Entreprise"),
     "search_help": ("e.g. Apple or AAPL", "z. B. Apple oder AAPL", "p. ex. Apple ou AAPL"),
@@ -219,6 +224,23 @@ c[2].metric(m("pb"), f"{num(info.get('priceToBook')):.1f}" if num(info.get("pric
 dr = num(info.get("dividendRate"))
 c[3].metric(m("div"), f"{dr / price * 100:.2f}%" if dr else "-")
 
+
+def _pfcf(i):
+    mc_, fc_ = num(i.get("marketCap")), num(i.get("freeCashflow"))
+    return mc_ / fc_ if mc_ and fc_ and fc_ > 0 else None
+
+
+def _pct(v):
+    return f"{v * 100:.1f}%" if num(v) is not None else "-"
+
+
+c = st.columns(4)
+c[0].metric(m("pfcf"), f"{_pfcf(info):.1f}" if _pfcf(info) else "-")
+c[1].metric(m("pmargin"), _pct(info.get("profitMargins")))
+c[2].metric(m("gmargin"), _pct(info.get("grossMargins")))
+fc0 = num(info.get("freeCashflow"))
+c[3].metric(m("fcf"), f"{fc0 / 1e9:,.1f} B" if fc0 else "-")
+
 peers = [p.strip().upper() for p in peers_raw.split(",") if p.strip() and p.strip().upper() != sym]
 peer_infos = {}
 for p in peers:
@@ -227,11 +249,14 @@ for p in peers:
     except Exception:
         pass
 
+for _i in [info, *peer_infos.values()]:
+    _i["pfcf"] = _pfcf(_i)
+
 base = dcf_value(info, growth, wacc, tg, years)
 bear = dcf_value(info, growth - 0.03, wacc + 0.01, tg, years)
 bull = dcf_value(info, growth + 0.03, wacc - 0.01, tg, years)
 
-tabs = st.tabs([m("tab_over"), m("tab_val"), m("tab_entry"), m("tab_co")])
+tabs = st.tabs([m("tab_over"), m("tab_val"), m("tab_found"), m("tab_entry"), m("tab_co")])
 
 # ---------- Overview ----------
 with tabs[0]:
@@ -277,7 +302,7 @@ peer_val = None
 with tabs[1]:
     st.subheader(m("sec_rel"))
     keys = {m("pe"): "trailingPE", m("fpe"): "forwardPE", m("evebitda"): "enterpriseToEbitda",
-            m("ps"): "priceToSalesTrailing12Months", m("pb"): "priceToBook"}
+            m("ps"): "priceToSalesTrailing12Months", m("pb"): "priceToBook", m("pfcf"): "pfcf"}
     rows = []
     for label, k in keys.items():
         v = num(info.get(k))
@@ -328,8 +353,12 @@ with tabs[1]:
         st.plotly_chart(ff, width="stretch", config={"displayModeBar": False})
     st.caption(m("disclaimer"))
 
-# ---------- Entry check ----------
+# ---------- Key metrics ----------
 with tabs[2]:
+    render_foundations(sym, info)
+
+# ---------- Entry check ----------
+with tabs[3]:
     tc = tech(hist)
     anchor = base or peer_val
     mos = (anchor - price) / anchor if anchor and anchor > 0 else None
@@ -380,5 +409,5 @@ with tabs[2]:
     st.caption(m("disclaimer"))
 
 # ---------- Company ----------
-with tabs[3]:
+with tabs[4]:
     render_profile(info, sym)

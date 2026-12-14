@@ -4,8 +4,10 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+from company_profile import tt, lang_selector, render_profile
 
 st.set_page_config(page_title="Stock Valuation Checker", page_icon="📈", layout="wide")
+lang_selector()
 st.title("📈 Stock Valuation Checker v3")
 st.caption("Relative valuation + net-debt-adjusted DCF + scenarios + reverse DCF + technical charts. Educational, not advice.")
 

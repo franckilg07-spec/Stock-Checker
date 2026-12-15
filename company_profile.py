@@ -267,4 +267,321 @@ def holder_table(df):
     if "pctHeld" in d:
         out[tt("h_pct")] = (pd.to_numeric(d["pctHeld"], errors="coerce") * 100).round(2)
     if "Shares" in d:
-        out[tt("h_shares")] = pd.to_numeric
+        out[tt("h_shares")] = pd.to_numeric(d["Shares"], errors="coerce").map(lambda v: f"{v:,.0f}" if v == v else "")
+    if "Value" in d:
+        out[tt("h_value")] = pd.to_numeric(d["Value"], errors="coerce").map(lambda v: bigfmt(v) if v == v else "")
+    if "pctChange" in d:
+        out[tt("h_change")] = (pd.to_numeric(d["pctChange"], errors="coerce") * 100).round(1)
+    if "Date Reported" in d:
+        out[tt("h_date")] = pd.to_datetime(d["Date Reported"], errors="coerce").dt.strftime("%Y-%m-%d")
+    return out
+
+
+def translate_text(text):
+    try:
+        key = st.secrets["PPLX_API_KEY"]
+    except Exception:
+        st.warning(tt("p_translate_nokey"))
+        return None
+    try:
+        r = requests.post("https://api.perplexity.ai/chat/completions",
+                          headers={"Authorization": f"Bearer {key}"},
+                          json={"model": "sonar", "messages": [
+                              {"role": "system", "content": "Translate the user's text into " + tt("p_lang_name")
+                               + ". Return only the translation, no comments."},
+                              {"role": "user", "content": text}]}, timeout=60)
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
+    except Exception:
+        st.error(tt("p_translate_err"))
+        return None
+
+
+def render_profile(info, symbol):
+    info = info or {}
+    lang = st.session_state.get("lang", DEFAULT_LANG)
+    price = numv(info.get("currentPrice")) or numv(info.get("regularMarketPrice"))
+
+    st.header(tt("p_header"))
+    st.subheader(info.get("longName") or info.get("shortName") or symbol)
+
+    st.markdown("*" + tt("p_business") + "*")
+    summary = info.get("longBusinessSummary")
+    if summary:
+        tkey = f"tr:{symbol}:{lang}"
+        st.write(st.session_state.get(tkey, summary))
+        if lang != "en":
+            if st.button(tt("p_translate"), key=f"trbtn:{symbol}:{lang}"):
+                res = translate_text(summary)
+                if res:
+                    st.session_state[tkey] = res
+                    st.rerun()
+        else:
+            st.caption(tt("p_summary_note"))
+    else:
+        st.write(tt("na"))
+
+    st.markdown("*" + tt("p_facts") + "*")
+    lo, hi = numv(info.get("fiftyTwoWeekLow")), numv(info.get("fiftyTwoWeekHigh"))
+    rate = numv(info.get("dividendRate"))
+    div = f"{rate / price * 100:.2f}%" if rate and price else tt("na")
+    emp = numv(info.get("fullTimeEmployees"))
+    beta = numv(info.get("beta"))
+    facts = [
+        (tt("p_sector"), info.get("sector") or tt("na")),
+        (tt("p_industry"), info.get("industry") or tt("na")),
+        (tt("p_country"), info.get("country") or tt("na")),
+        (tt("p_employees"), f"{int(emp):,}" if emp else tt("na")),
+        (tt("p_mcap"), bigfmt(info.get("marketCap"))),
+        (tt("p_revenue"), bigfmt(info.get("totalRevenue"))),
+        (tt("p_beta"), f"{beta:.2f}" if beta else tt("na")),
+        (tt("p_range"), f"{lo:,.2f} - {hi:,.2f}" if lo and hi else tt("na")),
+        (tt("p_div"), div),
+        (tt("p_website"), info.get("website") or tt("na")),
+    ]
+    st.dataframe(pd.DataFrame(facts, columns=["", " "]), hide_index=True, width="stretch")
+
+    st.markdown("*" + tt("p_metrics") + "*")
+    de = numv(info.get("debtToEquity"))
+    eps, feps = numv(info.get("trailingEps")), numv(info.get("forwardEps"))
+    c = st.columns(4)
+    c[0].metric(tt("m_gross"), pctfmt(info.get("grossMargins")))
+    c[1].metric(tt("p_margin"), pctfmt(info.get("profitMargins")))
+    c[2].metric(tt("m_opm"), pctfmt(info.get("operatingMargins")))
+    c[3].metric(tt("m_roe"), pctfmt(info.get("returnOnEquity")))
+    c = st.columns(4)
+    c[0].metric(tt("m_revg"), pctfmt(info.get("revenueGrowth")))
+    c[1].metric(tt("m_de"), f"{de:.0f}%" if de is not None else tt("na"))
+    c[2].metric(tt("m_fcf"), bigfmt(info.get("freeCashflow")))
+    c[3].metric(tt("m_eps"), f"{eps:.2f}" if eps is not None else tt("na"),
+                f"{tt('m_feps')}: {feps:.2f}" if feps is not None else None, delta_color="off")
+
+    off = info.get("companyOfficers") or []
+    if off:
+        st.markdown("*" + tt("p_mgmt") + "*")
+        rows = [{tt("p_name"): o.get("name"), tt("p_title"): o.get("title")} for o in off[:6]]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+    tgt = numv(info.get("targetMeanPrice"))
+    if tgt:
+        st.markdown("*" + tt("p_analysts") + "*")
+        c = st.columns(4)
+        c[0].metric(tt("p_target"), f"{tgt:,.2f}",
+                    tt("p_upside", u=(tgt / price - 1) * 100) if price else None)
+        tl, th = numv(info.get("targetLowPrice")), numv(info.get("targetHighPrice"))
+        c[1].metric(tt("p_target_range"), f"{tl:,.0f} - {th:,.0f}" if tl and th else tt("na"))
+        reco = RECO_KEYS.get(str(info.get("recommendationKey") or "").replace("-", "").replace("_", ""))
+        c[2].metric(tt("p_reco"), tt(reco) if reco else tt("na"))
+        n = numv(info.get("numberOfAnalystOpinions"))
+        c[3].metric(tt("p_nanalysts"), f"{int(n)}" if n else tt("na"))
+
+    st.markdown("*" + tt("p_holders") + "*")
+    ins, inst = numv(info.get("heldPercentInsiders")), numv(info.get("heldPercentInstitutions"))
+    c = st.columns(2)
+    c[0].metric(tt("p_insiders"), pctfmt(ins))
+    c[1].metric(tt("p_inst"), pctfmt(inst))
+    h = get_holders(symbol)
+    inst_df, fund_df = h["institutional_holders"], h["mutualfund_holders"]
+    if inst_df.empty and fund_df.empty:
+        st.info(tt("p_noholders"))
+    else:
+        if not inst_df.empty:
+            st.markdown("*" + tt("p_top_inst") + "*")
+            st.dataframe(holder_table(inst_df), hide_index=True, width="stretch")
+        if not fund_df.empty:
+            st.markdown("*" + tt("p_top_fund") + "*")
+            st.dataframe(holder_table(fund_df), hide_index=True, width="stretch")
+        names = []
+        for d in (inst_df, fund_df):
+            if not d.empty:
+                col = "Holder" if "Holder" in d.columns else d.columns[0]
+                names += [x for x in d[col].astype(str) if any(f in x.lower() for f in FAMOUS)]
+        names = list(dict.fromkeys(names))
+        st.write(tt("p_famous", x=", ".join(names)) if names else tt("p_nofamous"))
+    st.caption(tt("p_holder_note"))
+
+    st.markdown("*" + tt("p_news") + "*")
+    news = get_news(symbol)
+    if news:
+        for title, url, provider, pub in news:
+            meta = " · ".join(x for x in (provider, pub) if x)
+            st.markdown(f"- [{title}]({url})" + (f"  \n  <small>{meta}</small>" if meta else ""),
+                        unsafe_allow_html=True)
+    else:
+        st.caption(tt("p_nonews"))
+
+
+# ---------- Foundational metrics ----------
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_statements(symbol):
+    tk = yf.Ticker(symbol)
+    out = {}
+    for key, attr in (("inc_a", "income_stmt"), ("inc_q", "quarterly_income_stmt"),
+                      ("cf_a", "cashflow"), ("cf_q", "quarterly_cashflow"),
+                      ("bs_a", "balance_sheet"), ("bs_q", "quarterly_balance_sheet")):
+        try:
+            d = getattr(tk, attr)
+            out[key] = d if d is not None else pd.DataFrame()
+        except Exception:
+            out[key] = pd.DataFrame()
+    try:
+        out["div"] = tk.dividends
+    except Exception:
+        out["div"] = pd.Series(dtype=float)
+    return out
+
+
+def pick_row(df, names):
+    if df is None or df.empty:
+        return pd.Series(dtype=float)
+    for nm in names:
+        if nm in df.index:
+            s = pd.to_numeric(df.loc[nm], errors="coerce").dropna()
+            s.index = pd.to_datetime(s.index)
+            return s.sort_index()
+    return pd.Series(dtype=float)
+
+
+def ttm_sum(s):
+    return float(s.tail(4).sum()) if len(s) >= 4 else None
+
+
+def avg_val(s):
+    return float(s.mean()) if len(s) else None
+
+
+def safe_ratio(a, b):
+    return a / b if a is not None and b not in (None, 0) and b == b else None
+
+
+def foundation_data(symbol, info):
+    s = get_statements(symbol)
+    price = numv(info.get("currentPrice")) or numv(info.get("regularMarketPrice"))
+    mcap = numv(info.get("marketCap"))
+    rev_q = pick_row(s["inc_q"], ["Total Revenue", "Operating Revenue"])
+    ni_q = pick_row(s["inc_q"], ["Net Income", "Net Income Common Stockholders"])
+    gp_q = pick_row(s["inc_q"], ["Gross Profit"])
+    op_q = pick_row(s["inc_q"], ["Operating Income"])
+    tax_q = pick_row(s["inc_q"], ["Tax Provision"])
+    pre_q = pick_row(s["inc_q"], ["Pretax Income"])
+    fcf_q = pick_row(s["cf_q"], ["Free Cash Flow"])
+    dv_q = pick_row(s["cf_q"], ["Cash Dividends Paid", "Common Stock Dividend Paid"])
+    rev_a = pick_row(s["inc_a"], ["Total Revenue", "Operating Revenue"])
+    ni_a = pick_row(s["inc_a"], ["Net Income", "Net Income Common Stockholders"])
+    op_a = pick_row(s["inc_a"], ["Operating Income"])
+    tax_a = pick_row(s["inc_a"], ["Tax Provision"])
+    pre_a = pick_row(s["inc_a"], ["Pretax Income"])
+    fcf_a = pick_row(s["cf_a"], ["Free Cash Flow"])
+    acq_a = pick_row(s["cf_a"], ["Net Business Purchase And Sale", "Purchase Of Business"])
+    ic_a = pick_row(s["bs_a"], ["Invested Capital"])
+    ic_q = pick_row(s["bs_q"], ["Invested Capital"])
+
+    d = {"mcap": mcap, "ev": numv(info.get("enterpriseValue")), "years": len(ni_a)}
+    d["rev"] = ttm_sum(rev_q) or numv(info.get("totalRevenue"))
+    d["ni"] = ttm_sum(ni_q) or numv(info.get("netIncomeToCommon"))
+    d["ni_avg"] = avg_val(ni_a)
+    d["pe"], d["pe_avg"] = safe_ratio(mcap, d["ni"]), safe_ratio(mcap, d["ni_avg"])
+    d["ps"] = safe_ratio(mcap, d["rev"])
+    d["pm"] = safe_ratio(d["ni"], d["rev"])
+    pm_y = (ni_a / rev_a).dropna() if len(ni_a) and len(rev_a) else pd.Series(dtype=float)
+    d["pm_avg"] = avg_val(pm_y)
+    gp, rv = ttm_sum(gp_q), ttm_sum(rev_q)
+    d["gm"] = safe_ratio(gp, rv)
+    if len(rev_a) >= 2 and rev_a.iloc[0] > 0 and rev_a.iloc[-1] > 0:
+        n = len(rev_a) - 1
+        d["cagr"], d["cagr_n"] = (rev_a.iloc[-1] / rev_a.iloc[0]) ** (1 / n) - 1, n
+    else:
+        d["cagr"], d["cagr_n"] = None, 0
+    d["fcf"] = ttm_sum(fcf_q) or numv(info.get("freeCashflow"))
+    d["fcf_avg"] = avg_val(fcf_a)
+    d["pfcf"], d["pfcf_avg"] = safe_ratio(mcap, d["fcf"]), safe_ratio(mcap, d["fcf_avg"])
+    div = s["div"]
+    d["dy"] = None
+    if div is not None and len(div) and price:
+        idx = pd.DatetimeIndex(div.index)
+        now = pd.Timestamp.now(tz=idx.tz) if idx.tz is not None else pd.Timestamp.now()
+        d["dy"] = float(div[idx >= now - pd.Timedelta(days=365)].sum()) / price
+    rate = numv(info.get("dividendRate"))
+    d["dy_fwd"] = rate / price if rate and price else None
+    paid = abs(ttm_sum(dv_q)) if ttm_sum(dv_q) is not None else None
+    d["payout"] = safe_ratio(paid, d["fcf"]) if d["fcf"] and d["fcf"] > 0 else None
+
+    def nopat(op, tax, pre):
+        tax_rate = safe_ratio(tax, pre)
+        tax_rate = 0.21 if tax_rate is None or tax_rate < 0 or tax_rate > 0.35 else tax_rate
+        return op * (1 - tax_rate) if op is not None else None
+
+    ic_now = float(ic_q.iloc[-1]) if len(ic_q) else (float(ic_a.iloc[-1]) if len(ic_a) else None)
+    d["roic"] = safe_ratio(nopat(ttm_sum(op_q), ttm_sum(tax_q), ttm_sum(pre_q)), ic_now)
+    vals = []
+    for day_key in op_a.index:
+        if day_key in ic_a.index and day_key in tax_a.index and day_key in pre_a.index:
+            v = safe_ratio(nopat(float(op_a[day_key]), float(tax_a[day_key]), float(pre_a[day_key])), float(ic_a[day_key]))
+            if v is not None:
+                vals.append(v)
+    d["roic_avg"] = float(np.mean(vals)) if vals else None
+    d["acq"] = float(-acq_a.sum()) if len(acq_a) else None
+    d["acq_vs_rev"] = safe_ratio(d["acq"], float(rev_a.sum())) if d["acq"] is not None and len(rev_a) else None
+    d["has_data"] = any(d[k] is not None for k in ("rev", "ni", "fcf"))
+    return d
+
+
+def render_foundations(symbol, info):
+    info = info or {}
+    d = foundation_data(symbol, info)
+    st.subheader(tt("f_header"))
+    if not d["has_data"]:
+        st.info(tt("f_nodata"))
+        return
+
+    def money(v):
+        return bigfmt(v) if v is not None else tt("na")
+
+    def mult(v):
+        return f"{v:.1f}x" if v is not None and v > 0 else tt("na")
+
+    def pc(v, dg=1):
+        return f"{v * 100:.{dg}f}%" if v is not None else tt("na")
+
+    cagr_label = tt("f_cagr", n=d["cagr_n"]) if d["cagr_n"] else tt("f_cagr", n="-")
+    rows = [
+        (tt("f_mcap"), money(d["mcap"]), "", tt("f_mcap_d")),
+        (tt("f_ev"), money(d["ev"]), "", tt("f_ev_d")),
+        (tt("f_rev"), money(d["rev"]), "", tt("f_rev_d")),
+        (tt("f_ni"), money(d["ni"]), money(d["ni_avg"]), tt("f_ni_d")),
+        (tt("f_pe"), mult(d["pe"]), mult(d["pe_avg"]), tt("f_pe_d")),
+        (tt("f_ps"), mult(d["ps"]), "", tt("f_ps_d")),
+        (tt("f_pm"), pc(d["pm"]), pc(d["pm_avg"]), tt("f_pm_d")),
+        (tt("f_gm"), pc(d["gm"]), "", tt("f_gm_d")),
+        (cagr_label, pc(d["cagr"]), "", tt("f_cagr_d")),
+        (tt("f_fcf"), money(d["fcf"]), money(d["fcf_avg"]), tt("f_fcf_d")),
+        (tt("f_pfcf"), mult(d["pfcf"]), mult(d["pfcf_avg"]), tt("f_pfcf_d")),
+        (tt("f_dy"), f"{pc(d['dy'], 2)} / {pc(d['dy_fwd'], 2)}", "", tt("f_dy_d")),
+        (tt("f_payout"), pc(d["payout"], 0), "", tt("f_payout_d")),
+        (tt("f_roic"), pc(d["roic"]), pc(d["roic_avg"]), tt("f_roic_d")),
+        (tt("f_acq"), money(d["acq"]), "", tt("f_acq_d")),
+    ]
+    st.dataframe(pd.DataFrame(rows, columns=[tt("f_metric"), tt("f_now"), tt("f_avg"), tt("f_means")]),
+                 hide_index=True, width="stretch")
+
+    obs = []
+    if d["ni"] and d["ni_avg"] and d["ni_avg"] > 0:
+        if d["ni"] > 1.5 * d["ni_avg"]:
+            obs.append(tt("o_ni_hi"))
+        elif d["ni"] < 0.67 * d["ni_avg"]:
+            obs.append(tt("o_ni_lo"))
+    if d["ni"] and d["fcf"] and d["ni"] > 1.3 * d["fcf"] > 0:
+        obs.append(tt("o_ni_fcf"))
+    if d["payout"] and d["payout"] > 0.5:
+        obs.append(tt("o_payout"))
+    if d["roic"] is not None and d["roic_avg"] is not None:
+        if d["roic"] > d["roic_avg"] * 1.1:
+            obs.append(tt("o_roic_up"))
+        elif d["roic"] < d["roic_avg"] * 0.9:
+            obs.append(tt("o_roic_dn"))
+    if d["cagr"] is not None and d["cagr"] < 0.05 and d["acq_vs_rev"] and d["acq_vs_rev"] > 0.05:
+        obs.append(tt("o_acq"))
+    st.markdown("*" + tt("f_obs") + "*")
+    for o in (obs or [tt("o_none")]):
+        st.markdown("- " + o)
+    st.caption(tt("f_note"))

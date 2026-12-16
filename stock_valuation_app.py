@@ -120,21 +120,45 @@ def num(x):
 
 # ---------- Data ----------
 @st.cache_data(ttl=3600, show_spinner=False)
-def load(ticker):
-    t = yf.Ticker(ticker)
-    info = t.info or {}
-    hist = t.history(period="5y", auto_adjust=True)
-    return info, hist
+def load_hist(ticker):
+    return yf.Ticker(ticker).history(period="5y", auto_adjust=True)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def search(query):
+def load_info_cached(ticker):
+    info = yf.Ticker(ticker).info or {}
+    if len(info) < 10:
+        raise ValueError("empty info")
+    return info
+
+
+def load(ticker):
     try:
-        res = yf.Search(query, max_results=8).quotes
-        return [(r.get("symbol"), r.get("shortname") or r.get("longname") or "", r.get("exchDisp") or "")
-                for r in res if r.get("symbol")]
+        info = load_info_cached(ticker)
     except Exception:
-        return []
+        info = {}
+    return info, load_hist(ticker)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_hist(ticker):
+    return yf.Ticker(ticker).history(period="5y", auto_adjust=True)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_info_cached(ticker):
+    info = yf.Ticker(ticker).info or {}
+    if len(info) < 10:
+        raise ValueError("empty info")
+    return info
+
+
+def load(ticker):
+    try:
+        info = load_info_cached(ticker)
+    except Exception:
+        info = {}
+    return info, load_hist(ticker)
 
 
 # ---------- Valuation maths ----------

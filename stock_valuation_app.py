@@ -7,6 +7,7 @@ from plotly.subplots import make_subplots
 
 from company_profile import tt, lang_selector, render_profile, render_foundations
 from intraday import render_intraday
+from technicals import render_technicals, tx
 
 st.set_page_config(page_title="Stock Valuation Checker", page_icon="📈", layout="wide")
 lang_selector()
@@ -256,7 +257,7 @@ base = dcf_value(info, growth, wacc, tg, years)
 bear = dcf_value(info, growth - 0.03, wacc + 0.01, tg, years)
 bull = dcf_value(info, growth + 0.03, wacc - 0.01, tg, years)
 
-tabs = st.tabs([m("tab_over"), m("tab_val"), m("tab_found"), m("tab_entry"), m("tab_co")])
+tabs = st.tabs([m("tab_over"), m("tab_val"), m("tab_found"), m("tab_entry"), tx("title"), m("tab_co")])
 
 # ---------- Overview ----------
 with tabs[0]:
@@ -408,6 +409,10 @@ with tabs[3]:
     st.dataframe(pd.DataFrame(checks, columns=[m("check"), m("value")]), hide_index=True, width="stretch")
     st.caption(m("disclaimer"))
 
-# ---------- Company ----------
+# ---------- Technical ----------
 with tabs[4]:
+    render_technicals(hist, cur)
+
+# ---------- Company ----------
+with tabs[5]:
     render_profile(info, sym)
